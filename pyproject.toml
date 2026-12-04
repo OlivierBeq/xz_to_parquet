@@ -1,0 +1,117 @@
+[build-system]
+requires = ["maturin>=1.9,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "xz-to-parquet"
+dynamic = ["version"]
+description = "Fast streaming conversion of XZ/LZMA-compressed CSV files to ZSTD Parquet, powered by Rust."
+requires-python = ">=3.11"
+readme = { file = "README.md", content-type = "text/markdown" }
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Olivier J. M. Béquignon", email = "olivier.bequignon.maintainer@gmail.com" },
+]
+maintainers = [
+    { name = "Olivier J. M. Béquignon", email = "olivier.bequignon.maintainer@gmail.com" },
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering",
+    "Topic :: System :: Archiving :: Compression",
+    "Typing :: Typed",
+]
+keywords = ["xz", "lzma", "csv", "parquet", "zstd", "arrow", "conversion"]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/OlivierBeq/xz_to_parquet"
+Repository = "https://github.com/OlivierBeq/xz_to_parquet"
+Issues = "https://github.com/OlivierBeq/xz_to_parquet/issues"
+
+[project.optional-dependencies]
+testing = [
+    "pytest",
+    "pytest-cov",
+    "numpy",
+    "pyarrow>=15",
+    "polars>=1.0",
+]
+
+[tool.maturin]
+# The extension module is the crate of Cargo.toml; the Python code is in `python/xz_to_parquet/`.
+python-source = "python"
+module-name = "xz_to_parquet._core"
+locked = true
+strip = true
+include = [{ path = "Cargo.lock", format = "sdist" }]
+exclude = [
+    { path = "TO_REMOVE/**/*", format = "sdist" },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["xz_to_parquet"]
+omit = ["*/__main__.py"]
+
+[tool.coverage.report]
+fail_under = 95
+exclude_also = [
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors (flake8)
+    "W",    # pycodestyle warnings (flake8)
+    "F",    # pyflakes (flake8)
+    "I",    # import sorting (isort, flake8-isort)
+    "N",    # naming conventions (pep8-naming)
+    "D",    # docstring conventions (pydocstyle, flake8-docstrings)
+    "UP",   # pyupgrade
+    "B",    # bugbear (flake8-bugbear)
+    "A",    # shadowed builtins (flake8-builtins)
+    "COM",  # trailing commas (flake8-commas)
+    "C4",   # comprehensions (flake8-comprehensions)
+    "T20",  # print statements (flake8-print)
+    "S",    # security (flake8-bandit)
+]
+ignore = [
+    "UP009", # UTF-8 coding declaration: kept deliberately in every file, do not strip
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = [
+    "S101",  # assert usage is expected in tests
+    "S311",  # pseudo-random test data is fine
+    "D",     # tests are not held to docstring conventions
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["xz_to_parquet", "tests"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
+
+[tool.mypy]
+python_version = "3.11"
+exclude = ["build", "dist", "target"]
