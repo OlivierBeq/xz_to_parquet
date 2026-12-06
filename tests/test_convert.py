@@ -200,6 +200,49 @@ def test_no_header(tmp_path, xz_writer):
         x2p.convert(src, dst, [("n", "int32")], has_header=False, default_dtype="int32")
 
 
+@pytest.mark.parametrize(
+    ("text", "kwargs", "expected"),
+    [
+        ('a;b\n1;"x;y"\n', {"delimiter": ";"}, ["x;y"]),
+        ('a,b\r\n1,"x\r\ny"\r\n2,z\r\n', {}, ["x\r\ny", "z"]),
+        ('a,b\n1,"esc \\" q"\n', {"escape": "\\"}, ['esc " q']),
+        ('a,b\n1,5" screen\n2,ok\n', {}, ['5" screen', "ok"]),
+        ("a\tb\n1\tz\n", {"delimiter": "\t"}, ["z"]),
+        ("a,b\n1,'q,r'\n", {"quote": "'"}, ["q,r"]),
+    ],
+)
+def test_dialects(tmp_path, xz_writer, text, kwargs, expected):
+    src = xz_writer("d.csv.xz", text)
+    dst = tmp_path / "d.parquet"
+    x2p.convert(src, dst, {"a": "int64", "b": "utf8"}, **kwargs)
+    assert pl.read_parquet(dst)["b"].to_list() == expected
+
+
+def test_latin1_encoding(tmp_path, xz_writer):
+    src = xz_writer("l1.csv.xz", "nom,v\ncafé,1\nnaïve,2\n", encoding="latin-1")
+    dst = tmp_path / "l1.parquet"
+    with pytest.raises(x2p.CsvParseError, match="UTF-8"):
+        x2p.convert(src, dst, {"nom": "utf8", "v": "int8"})
+    x2p.convert(src, dst, {"nom": "utf8", "v": "int8"}, encoding="latin-1")
+    assert pl.read_parquet(dst)["nom"].to_list() == ["café", "naïve"]
+
+
+def test_concatenated_streams_and_legacy_lzma(tmp_path):
+    part1 = lzma.compress(b"a,b\n1,x\n")
+    part2 = lzma.compress(b"2,y\n")
+    src = tmp_path / "multi.csv.xz"
+    src.write_bytes(part1 + part2)
+    dst = tmp_path / "multi.parquet"
+    x2p.convert(src, dst, {"a": "int64", "b": "utf8"})
+    assert pl.read_parquet(dst)["a"].to_list() == [1, 2]
+    assert x2p.inspect_header(src)["xz_streams"] == 2
+
+    legacy = write_xz(tmp_path / "legacy.csv.lzma", "a,b\n3,z\n", format=lzma.FORMAT_ALONE)
+    x2p.convert(legacy, dst, {"a": "int64", "b": "utf8"})
+    assert pl.read_parquet(dst)["a"].to_list() == [3]
+    assert x2p.inspect_header(legacy)["format"] == "lzma/lzip"
+
+
 def test_types(tmp_path, xz_writer):
     text = (
         "d,ts,dec,u8,b,big\n"
@@ -218,5 +261,151 @@ def test_types(tmp_path, xz_writer):
     assert str(t.column("dec")[1]) == "-0.50"
     assert t.column("u8").to_pylist() == [255, 0]
     assert t.column("b").to_pylist() == [True, False]
+
+
+def test_bad_row_error_reports_exact_line(tmp_path, xz_writer):
+    lines = ["a,b"] + [f'{i},"t\n{i}"' for i in range(300)] + ["oops,x"] + [f"{i},z" for i in range(300)]
+    src = xz_writer("bad.csv.xz", "\n".join(lines) + "\n")
+    dst = tmp_path / "bad.parquet"
+    # Each of the 300 rows spans 2 physical lines: header (1) + 600 lines -> bad row on line 602.
+    with pytest.raises(x2p.CsvParseError, match=r"at line 602: .*record: oops,x"):
+        x2p.convert(src, dst, {"a": "int64", "b": "utf8"}, csv_chunk_mb=0.001, parse_threads=4)
+    assert not dst.exists()
+    assert leftovers(tmp_path) == []
+
+
+def test_skip_bad_rows(tmp_path, xz_writer):
+    text = "a,b\n1,x\nbad,y\n3,z\n4,too,many\n5,w\n"
+    src = xz_writer("skip.csv.xz", text)
+    dst = tmp_path / "skip.parquet"
+    stats = x2p.convert(src, dst, {"a": "int64", "b": "utf8"}, on_bad_rows="skip")
+    assert stats["bad_rows"] == 2
+    assert stats["bad_row_lines"] == [3, 5]
+    assert "record: bad,y" in stats["bad_row_samples"][0]
+    assert pl.read_parquet(dst)["a"].to_list() == [1, 3, 5]
+    with pytest.raises(x2p.CsvParseError, match="max_bad_rows=1"):
+        x2p.convert(src, dst, {"a": "int64", "b": "utf8"}, on_bad_rows="skip", max_bad_rows=1)
+
+
+def test_truncated_rows(tmp_path, xz_writer):
+    src = xz_writer("tr.csv.xz", "a,b,c\n1,2,3\n4\n")
+    dst = tmp_path / "tr.parquet"
+    cols = {"a": "int64", "b": "int64", "c": "int64"}
+    with pytest.raises(x2p.CsvParseError, match="line 3"):
+        x2p.convert(src, dst, cols)
+    x2p.convert(src, dst, cols, allow_truncated_rows=True)
+    assert pl.read_parquet(dst)["c"].to_list() == [3, None]
+
+
+def test_null_regex(tmp_path, xz_writer):
+    src = xz_writer("n.csv.xz", "a\n1.5\n-\nnan\n\n")
+    dst = tmp_path / "n.parquet"
+    x2p.convert(src, dst, {"a": "float64"}, null_regex=r"^(?:-|)$")
+    vals = pl.read_parquet(dst)["a"].to_list()
+    assert vals[0] == 1.5 and vals[1] is None and vals[2] != vals[2]  # NaN stays NaN
+
+
+def test_unclosed_quote_at_eof(tmp_path, xz_writer):
+    src = xz_writer("uq.csv.xz", 'a,b\n1,ok\n2,"never closed\n3,x\n')
+    with pytest.raises(x2p.CsvParseError, match="opened at line 3"):
+        x2p.convert(src, tmp_path / "uq.parquet", {"a": "int64", "b": "utf8"})
+    assert leftovers(tmp_path) == []
+
+
+def test_unclosed_quote_hits_record_cap(tmp_path, xz_writer):
+    body = "".join(f"{i},row {i}\n" for i in range(50_000))
+    src = xz_writer("cap.csv.xz", 'a,b\n1,"oops\n' + body)
+    with pytest.raises(x2p.CsvParseError, match="max_record_mb.*unclosed quote opened at line 2"):
+        x2p.convert(src, tmp_path / "cap.parquet", {"a": "int64", "b": "utf8"}, max_record_mb=0.1, csv_chunk_mb=0.01)
+
+
+def test_decoder_memlimit(tmp_path, xz_writer):
+    src = xz_writer("big_dict.csv.xz", "a\n1\n", preset=9)  # 64 MiB dictionary
+    with pytest.raises(x2p.DecompressionError, match="memory limit"):
+        x2p.convert(src, tmp_path / "m.parquet", {"a": "int64"}, xz_memlimit_mb=8)
+
+
+def test_corrupt_and_truncated_input(tmp_path, xz_writer):
+    src = xz_writer("c.csv.xz", "a\n" + "1\n" * 10_000)
+    data = src.read_bytes()
+    trunc = tmp_path / "trunc.csv.xz"
+    trunc.write_bytes(data[: len(data) // 2])
+    with pytest.raises(x2p.DecompressionError):
+        x2p.convert(trunc, tmp_path / "t.parquet", {"a": "int64"})
+    junk = tmp_path / "junk.csv.xz"
+    junk.write_bytes(b"definitely not xz data")
+    with pytest.raises(x2p.DecompressionError):
+        x2p.convert(junk, tmp_path / "j.parquet", {"a": "int64"})
+    assert leftovers(tmp_path) == []
+
+
+def test_empty_and_header_only(tmp_path, xz_writer):
+    empty = xz_writer("empty.csv.xz", "")
+    with pytest.raises(x2p.CsvParseError, match="no CSV header"):
+        x2p.convert(empty, tmp_path / "e.parquet", {"a": "int64"})
+    header_only = xz_writer("ho.csv.xz", "a,b")
+    dst = tmp_path / "ho.parquet"
+    stats = x2p.convert(header_only, dst, {"a": "int64", "b": "utf8"})
+    assert stats["rows_written"] == 0
+    t = pq.read_table(dst)
+    assert t.num_rows == 0 and t.column_names == ["a", "b"]
+
+
+def test_sort_by(tmp_path, xz_writer):
+    rows = [f"{c},{v}" for v, c in enumerate("cabcab")]
+    src = xz_writer("s.csv.xz", "k,v\n" + "\n".join(rows) + "\n")
+    dst = tmp_path / "s.parquet"
+    x2p.convert(src, dst, {"k": "utf8", "v": "int64"}, sort_by=["k", "v"])
+    assert pl.read_parquet(dst)["k"].to_list() == list("aabbcc")
+    with pytest.raises(x2p.SchemaError, match="sort_by"):
+        x2p.convert(src, dst, {"k": "utf8", "v": "int64"}, sort_by=["nope"])
+
+
+def test_max_row_group_rows_exact(tmp_path, xz_writer):
+    src = xz_writer("r.csv.xz", "a\n" + "".join(f"{i}\n" for i in range(1000)))
+    dst = tmp_path / "r.parquet"
+    stats = x2p.convert(src, dst, {"a": "int32"}, max_row_group_rows=300, csv_batch_rows=128)
+    md = pq.ParquetFile(dst).metadata
+    assert stats["row_groups"] == md.num_row_groups == 4
+    assert [md.row_group(i).num_rows for i in range(4)] == [300, 300, 300, 100]
+    assert pl.read_parquet(dst)["a"].to_list() == list(range(1000))
+
+
+def test_overwrite_and_paths(tmp_path, xz_writer):
+    src = xz_writer("p.csv.xz", "a\n1\n")
+    stats = x2p.convert(src, None, {"a": "int8"})
+    default = tmp_path / "p.parquet"
+    assert default.exists() and stats["rows_written"] == 1
+    with pytest.raises(FileExistsError):
+        x2p.convert(src, default, {"a": "int8"}, overwrite=False)
+    with pytest.raises(FileNotFoundError):
+        x2p.convert(tmp_path / "missing.xz", default, {"a": "int8"})
+    with pytest.raises(FileNotFoundError):
+        x2p.convert(src, tmp_path / "no_dir" / "x.parquet", {"a": "int8"})
+    with pytest.raises(ValueError, match="must differ"):
+        x2p.convert(src, src, {"a": "int8"})
+    with pytest.raises(FileNotFoundError):
+        x2p.inspect_header(tmp_path / "missing.xz")
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"zstd_level": 23}, "zstd_level"),
+        ({"statistics": "all"}, "statistics"),
+        ({"writer_version": "v3"}, "writer_version"),
+        ({"delimiter": ";;"}, "delimiter"),
+        ({"on_bad_rows": "ignore"}, "on_bad_rows"),
+        ({"encoding": "klingon"}, "encoding"),
+        ({"null_regex": "("}, "null_regex"),
+        ({"default_dtype": "complex"}, "unsupported dtype"),
+        ({"max_row_group_rows": 0}, "max_row_group_rows"),
+    ],
+)
+def test_invalid_options(tmp_path, xz_writer, kwargs, match):
+    src = xz_writer("o.csv.xz", "a\n1\n")
+    with pytest.raises(ValueError, match=match):
+        x2p.convert(src, tmp_path / "o.parquet", {"a": "int8"}, **kwargs)
+    assert not (tmp_path / "o.parquet").exists()
 
 
