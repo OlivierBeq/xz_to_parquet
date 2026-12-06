@@ -106,6 +106,32 @@ def test_parquet_layout_defaults(tmp_path, xz_writer):
     assert b"ARROW:schema" not in (md.metadata or {})
 
 
+def test_dictionary_falls_back_to_column_encoding(tmp_path, xz_writer):
+    src = xz_writer("data.csv.xz", _random_table_csv(2000))
+    dst = tmp_path / "out.parquet"
+    # 4 KiB dictionary pages: the unique float/int columns overflow and fall back
+    x2p.convert(src, dst, COLUMNS, dict_page_kb=4, dictionary_encoding=True)
+    _, by_name = _encodings(dst)
+    assert "BYTE_STREAM_SPLIT" in by_name["f64"].encodings
+    assert "DELTA_BINARY_PACKED" in by_name["i64"].encodings
+    # 5 distinct strings: the dictionary never overflows, so no fallback is needed
+    assert by_name["txt"].encodings == ("PLAIN", "RLE", "RLE_DICTIONARY")
+    assert pl.read_parquet(dst).height == 2000
+
+
+def test_dictionary_disabled(tmp_path, xz_writer):
+    src = xz_writer("data.csv.xz", _random_table_csv(2000))
+    dst = tmp_path / "out.parquet"
+    x2p.convert(src, dst, COLUMNS, dictionary_encoding=False, byte_stream_split=True)
+    _, by_name = _encodings(dst)
+    assert "BYTE_STREAM_SPLIT" in by_name["f64"].encodings
+    assert "BYTE_STREAM_SPLIT" in by_name["f32"].encodings
+    assert not any("DICTIONARY" in e for e in by_name["f64"].encodings)
+    assert "DELTA_BINARY_PACKED" in by_name["i64"].encodings
+    assert "DELTA_BYTE_ARRAY" in by_name["txt"].encodings
+    assert any("DICTIONARY" in e for e in by_name["cat"].encodings)  # categorical: always
+
+
 def test_layout_options(tmp_path, xz_writer):
     src = xz_writer("data.csv.xz", _random_table_csv(500))
     dst = tmp_path / "out.parquet"
@@ -407,5 +433,64 @@ def test_invalid_options(tmp_path, xz_writer, kwargs, match):
     with pytest.raises(ValueError, match=match):
         x2p.convert(src, tmp_path / "o.parquet", {"a": "int8"}, **kwargs)
     assert not (tmp_path / "o.parquet").exists()
+
+
+def test_unknown_dictionary_column(tmp_path, xz_writer):
+    src = xz_writer("u.csv.xz", "a\n1\n")
+    with pytest.raises(x2p.SchemaError, match="dictionary_encoding column 'nope'"):
+        x2p.convert(src, tmp_path / "u.parquet", {"a": "int8"}, dictionary_encoding=["nope"])
+
+
+def test_dictionary_auto_sees_repeats(tmp_path, xz_writer):
+    # floats with few distinct values get a dictionary, unique ones do not
+    text = "rep,uni\n" + "".join(f"{i % 7}.5,{i}.25\n" for i in range(5000))
+    src = xz_writer("r.csv.xz", text)
+    stats = x2p.convert(src, tmp_path / "r.parquet", {"rep": "float64", "uni": "float64"})
+    assert stats["dictionary_columns"] == ["rep"]
+
+
+def test_dictionary_encoding_rejects_other_strings(tmp_path, xz_writer):
+    src = xz_writer("s.csv.xz", "a\n1\n")
+    with pytest.raises(ValueError, match="dictionary_encoding"):
+        x2p.convert(src, tmp_path / "s.parquet", {"a": "int8"}, dictionary_encoding="always")
+
+
+def test_byte_stream_split_disabled(tmp_path, xz_writer):
+    src = xz_writer("b.csv.xz", "x\n" + "".join(f"{i * 0.37}\n" for i in range(2000)))
+    stats = x2p.convert(src, tmp_path / "b.parquet", {"x": "float64"}, byte_stream_split=False)
+    assert stats["byte_stream_split_columns"] == []
+
+
+def test_byte_stream_split_rejects_non_list(tmp_path, xz_writer):
+    src = xz_writer("n.csv.xz", "a\n1.5\n")
+    with pytest.raises(TypeError, match="byte_stream_split"):
+        x2p.convert(src, tmp_path / "n.parquet", {"a": "float64"}, byte_stream_split=1)
+
+
+def test_dictionary_encoding_rejects_non_list(tmp_path, xz_writer):
+    src = xz_writer("n.csv.xz", "a\n1\n")
+    with pytest.raises(TypeError, match="dictionary_encoding"):
+        x2p.convert(src, tmp_path / "n.parquet", {"a": "int8"}, dictionary_encoding=1)
+
+
+def test_byte_stream_split_auto_follows_the_data(tmp_path, xz_writer):
+    # Both columns are unique (no dictionary). "walk": a random walk printed with 4 decimals,
+    # which compresses better plain. "noise": constant leading bytes and random low mantissa
+    # bytes, which compresses better split into byte streams.
+    rng = random.Random(5)
+    walk, lines = 0.0, ["walk,noise"]
+    for _ in range(20_000):
+        walk += rng.gauss(0, 0.5)
+        lines.append(f"{walk:.4f},{1000 + rng.random()!r}")
+    src = xz_writer("b.csv.xz", "\n".join(lines) + "\n")
+    dst = tmp_path / "b.parquet"
+    stats = x2p.convert(src, dst, {"walk": "float64", "noise": "float64"})
+    assert stats["dictionary_columns"] == []
+    assert stats["byte_stream_split_columns"] == ["noise"]
+    _, by_name = _encodings(dst)
+    assert "BYTE_STREAM_SPLIT" in by_name["noise"].encodings
+    assert "BYTE_STREAM_SPLIT" not in by_name["walk"].encodings
+    with pytest.raises(ValueError, match="byte_stream_split"):
+        x2p.convert(src, dst, {"walk": "float64", "noise": "float64"}, byte_stream_split="sometimes")
 
 
