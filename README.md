@@ -132,6 +132,48 @@ and the bytes read so far, about once a second (`progress_interval`).
 `.xz` files made of several streams or blocks are supported, as are the older `.lzma` and `.lz` formats.
 </details>
 
+## ⚙️ Tuning
+
+The defaults give the smallest files. The settings that matter most:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `zstd_level` | `19` | Compression level, 1 to 22. Lower is faster and larger. Level 22 is no smaller than 19, only slower. |
+| `row_group_mb` | `512` | Size of the row groups, before compression. Larger row groups compress better. |
+| `dictionary_encoding` | `"auto"` | Dictionary encoding for the columns whose values repeat, chosen from a sample. `True` tries every column, `False` only categorical ones, or pass a list of columns. |
+| `byte_stream_split` | `"auto"` | An encoding that helps some float columns, chosen from a sample. `True` or `False` forces it on or off. |
+| `delta_encoding` | `True` | Delta encodings for integers, dates and strings. |
+| `writer_version` | `"v2"` | Use `"v1"` and `delta_encoding=False` for old Parquet readers (Spark before 3.4, fastparquet). |
+| `statistics` | `"none"` | Use `"chunk"` or `"page"` if you filter the files on column values. |
+| `sort_by` | – | Sort the rows of each row group by these columns. Can shrink files a lot; row order is not kept. |
+| `store_arrow_schema` | `False` | Store the Arrow schema, so that `category` columns are read back as categorical. |
+| `threads` | cores − 3 | Worker threads, which parse and compress. Three cores are left for decompression, splitting the text into chunks, and headroom. |
+
+<details>
+<summary><strong>More settings: threads and memory</strong></summary>
+
+Each conversion runs one thread that decompresses, one that cuts the text into chunks of whole rows, and
+`threads` workers. A worker parses a chunk as soon as one is waiting, so that decompression never stalls, and
+compresses columns the rest of the time.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `parse_threads` | half of `threads` | Most workers parsing at the same time. |
+| `parse_memory_mb` | 10% of RAM | Memory for the chunks being parsed. |
+| `csv_chunk_mb` | 2 to 32 MiB | Size of the chunks, from the number of columns. |
+| `encode_row_groups` | 2 to 8 | Most row groups compressed at the same time, from the available memory. |
+| `xz_threads` | `1` | Decompression threads. Helps only for `.xz` files made of several blocks (`xz -T0`): see `inspect_header()["xz_blocks"]`. |
+| `xz_memlimit_mb` | `512` | Memory limit of the decompressor. |
+
+Memory use is about 1.5 × `row_group_mb` for each row group being compressed, plus two more row groups being
+prepared, plus `parse_memory_mb`. At ZSTD level 19 and above, each column being compressed also needs 50 to 90 MB.
+</details>
+
+## 🤝 Contributing
+
+Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) to set up a development
+environment and run the tests.
+
 ## 📄 License
 
 This project is licensed under the [MIT License](LICENSE).
