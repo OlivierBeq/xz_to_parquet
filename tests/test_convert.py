@@ -494,3 +494,22 @@ def test_byte_stream_split_auto_follows_the_data(tmp_path, xz_writer):
         x2p.convert(src, dst, {"walk": "float64", "noise": "float64"}, byte_stream_split="sometimes")
 
 
+def test_large_column_compressed_in_pieces(tmp_path):
+    # One text column of ~30 MB in memory: compressed in pieces by several workers, joined into
+    # one column chunk per row group.
+    rows = 400_000
+    expected = [f"value {i * 7919 % 100_003} of row {i}, long enough to make a large column" for i in range(rows)]
+    text = "id,txt\n" + "".join(f"{i},\"{v}\"\n" for i, v in enumerate(expected))
+    src = tmp_path / "big.csv.xz"
+    src.write_bytes(lzma.compress(text.encode(), preset=0))
+    dst = tmp_path / "big.parquet"
+    stats = x2p.convert(src, dst, {"id": "int64", "txt": "str"}, zstd_level=1, threads=4, column_piece_mb=8)
+    assert stats["split_column_chunks"] >= 1
+    table = pq.read_table(dst)
+    assert table.num_rows == rows
+    assert table["id"].to_pylist() == list(range(rows))
+    assert table["txt"].to_pylist() == expected
+    assert pl.read_parquet(dst)["txt"].to_list() == expected
+    md = pq.ParquetFile(dst).metadata
+    assert md.num_row_groups == stats["row_groups"]
+    assert md.row_group(0).column(1).num_values == md.row_group(0).num_rows

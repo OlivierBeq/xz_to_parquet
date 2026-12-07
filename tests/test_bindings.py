@@ -48,6 +48,7 @@ def test_core_rejects_invalid_choices(tmp_path, xz_writer, kwargs, match):
         ({"parse_memory_mb": float("inf")}, "parse_memory_mb must be > 0"),
         ({"csv_chunk_mb": -1}, "csv_chunk_mb must be > 0"),
         ({"max_record_mb": 0}, "max_record_mb must be > 0"),
+        ({"column_piece_mb": -2}, "column_piece_mb must be > 0"),
         ({"encode_row_groups": 0}, "encode_row_groups must be >= 1"),
     ],
 )
@@ -132,3 +133,11 @@ def test_skip_bad_rows_without_limit(tmp_path, xz_writer):
     assert pl.read_parquet(dst)["a"].to_list() == list(range(20))
 
 
+def test_column_pieces_disabled(tmp_path, xz_writer):
+    src = xz_writer("p.csv.xz", "t\n" + "".join(f"text {i}\n" for i in range(150_000)))
+    dst = tmp_path / "p.parquet"
+    split = x2p.convert(src, dst, {"t": "str"}, zstd_level=1, column_piece_mb=1, threads=4)
+    assert split["split_column_chunks"] >= 1
+    whole = x2p.convert(src, dst, {"t": "str"}, zstd_level=1, column_piece_mb=0, threads=4)
+    assert whole["split_column_chunks"] == 0
+    assert pl.read_parquet(dst)["t"].to_list() == [f"text {i}" for i in range(150_000)]
