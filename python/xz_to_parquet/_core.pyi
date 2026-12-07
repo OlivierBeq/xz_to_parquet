@@ -63,6 +63,7 @@ def convert(
     xz_threads: int = 1,
     xz_memlimit_mb: int = 512,
     threads: int = 4,
+    column_piece_mb: float | None = None,
     parse_threads: int | None = None,
     parse_memory_mb: float = 1024.0,
     csv_chunk_mb: float | None = None,

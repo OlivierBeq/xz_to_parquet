@@ -138,6 +138,7 @@ def convert(
     xz_threads: int = 1,
     xz_memlimit_mb: int = 512,
     threads: int | None = None,
+    column_piece_mb: float | None = None,
     parse_threads: int | None = None,
     parse_memory_mb: float | None = None,
     csv_chunk_mb: float | None = None,
@@ -206,6 +207,8 @@ def convert(
         parse_threads: most workers parsing at once (default: half of ``threads``).
         parse_memory_mb: memory for the chunks being parsed (default: 10% of RAM).
         encode_row_groups: most row groups compressed at once (default: 2 to 8, from RAM).
+        column_piece_mb: large columns are compressed in pieces of this size by several
+            workers (default: 16 data pages). ``0`` turns this off.
         xz_threads: decompression threads; helps only for ``.xz`` files made of several
             blocks. ``0`` means one per core.
         xz_memlimit_mb: memory limit of the decompressor.
@@ -319,6 +322,7 @@ def convert(
         xz_threads=xz_threads,
         xz_memlimit_mb=xz_memlimit_mb,
         threads=threads,
+        column_piece_mb=None if column_piece_mb is None else float(column_piece_mb),
         parse_threads=parse_threads,
         parse_memory_mb=float(parse_memory_mb),
         csv_chunk_mb=float(csv_chunk_mb) if csv_chunk_mb is not None else None,

@@ -148,6 +148,7 @@ impl CancelToken {
     xz_threads = 1,
     xz_memlimit_mb = 512,
     threads = 4,
+    column_piece_mb = None,
     parse_threads = None,
     parse_memory_mb = 1024.0,
     csv_chunk_mb = None,
@@ -198,6 +199,7 @@ fn convert(
     xz_threads: usize,
     xz_memlimit_mb: u64,
     threads: usize,
+    column_piece_mb: Option<f64>,
     parse_threads: Option<usize>,
     parse_memory_mb: f64,
     csv_chunk_mb: Option<f64>,
@@ -262,7 +264,11 @@ fn convert(
         max_record_bytes: max_record_mb
             .map(|m| mb_to_bytes(m, "max_record_mb", 1024))
             .transpose()?,
-        column_piece_bytes: None,
+        column_piece_bytes: match column_piece_mb {
+            Some(0.0) => Some(0),
+            Some(m) => Some(mb_to_bytes(m, "column_piece_mb", 1 << 20)?),
+            None => None,
+        },
         row_group_bytes: mb_to_bytes(row_group_mb, "row_group_mb", 1024)?,
         max_row_group_rows,
         encode_row_groups,
