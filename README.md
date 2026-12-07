@@ -162,6 +162,7 @@ compresses columns the rest of the time.
 | `parse_memory_mb` | 10% of RAM | Memory for the chunks being parsed. |
 | `csv_chunk_mb` | 2 to 32 MiB | Size of the chunks, from the number of columns. |
 | `encode_row_groups` | 2 to 8 | Most row groups compressed at the same time, from the available memory. |
+| `column_piece_mb` | 16 data pages | Large columns are compressed in pieces by several workers. The file is slightly larger (about 1%); `0` turns this off. |
 | `xz_threads` | `1` | Decompression threads. Helps only for `.xz` files made of several blocks (`xz -T0`): see `inspect_header()["xz_blocks"]`. |
 | `xz_memlimit_mb` | `512` | Memory limit of the decompressor. |
 
