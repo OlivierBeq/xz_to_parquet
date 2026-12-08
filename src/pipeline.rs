@@ -39,12 +39,13 @@ use regex::Regex;
 use crate::decode::{map_decode_error, open_decompressor, DecodeOptions};
 use crate::error::{ConvError, Result};
 use crate::parse::{resolve_encoding, transcode, ChunkParser, CsvChunk, ParseOptions, ParsedChunk};
-use crate::schema::{parse_header_names, ReadPlan};
+use crate::schema::{parse_header_names, split_missing, ReadPlan};
 use crate::splitter::{count_lines, Dialect, Splitter};
 use crate::write::{
     append_row_group, build_properties, choose_byte_stream_split_columns,
     choose_dictionary_columns, create_writer, encode_task, merge_pieces, piece_writer,
-    sort_row_group, splittable, ColumnTask, Encoded, FileWriter, Piece, ReadyColumn, WriteOptions,
+    sort_row_group, splittable, without_columns, ColumnTask, Encoded, FileWriter, Piece,
+    ReadyColumn, WriteOptions,
 };
 use parquet::arrow::arrow_writer::ArrowRowGroupWriterFactory;
 use parquet::schema::types::ColumnPath;
@@ -71,6 +72,9 @@ pub struct ConvertConfig {
     pub has_header: bool,
     pub allow_extra_columns: bool,
     pub allow_truncated_rows: bool,
+    /// Skip entries of `columns` (and column options naming them) that are not in the header
+    /// instead of failing.
+    pub ignore_missing_columns: bool,
     pub null_regex: Option<String>,
     pub null_values: Vec<String>,
     pub encoding: Option<String>,
@@ -126,6 +130,8 @@ pub struct ConvertStats {
     pub dictionary_columns: Vec<String>,
     /// Float columns encoded with BYTE_STREAM_SPLIT (as main or fallback encoding).
     pub byte_stream_split_columns: Vec<String>,
+    /// Entries of `columns` not found in the header (skipped with `ignore_missing_columns`).
+    pub missing_columns: Vec<String>,
     /// Decoder thread: time spent decoding / blocked because downstream stages were full.
     pub decompress_sec: f64,
     pub decompress_wait_sec: f64,
@@ -425,7 +431,10 @@ pub fn convert(
         let plan = Arc::new(plan);
         let schema: SchemaRef = Arc::clone(&plan.target_schema);
         stats.columns = schema.fields().len();
-        let write = cfg.write.clone();
+        stats.missing_columns = plan.missing_columns.clone();
+        // Per-column encoding options naming a skipped column are dropped with it (`sort_by`
+        // is not: sorting by a column the file lacks stays an error).
+        let write = without_columns(&cfg.write, &plan.missing_columns);
 
         // ---- Output writer ---------------------------------------------------------------------
         // The encoder creates the writer from the first row group (to choose dictionary
@@ -1459,12 +1468,23 @@ fn encode_thread(
 
 fn plan_from_header(cfg: &ConvertConfig, header: &[u8]) -> Result<ReadPlan> {
     let names = parse_header_names(header, cfg.dialect)?;
-    ReadPlan::from_header(
+    if !cfg.ignore_missing_columns {
+        return ReadPlan::from_header(
+            &names,
+            &cfg.columns,
+            cfg.default_dtype.as_deref(),
+            cfg.allow_extra_columns,
+        );
+    }
+    let (kept, missing) = split_missing(&names, &cfg.columns);
+    let mut plan = ReadPlan::from_header(
         &names,
-        &cfg.columns,
+        &kept,
         cfg.default_dtype.as_deref(),
         cfg.allow_extra_columns,
-    )
+    )?;
+    plan.missing_columns = missing;
+    Ok(plan)
 }
 
 /// Header inspection result.
@@ -1558,6 +1578,7 @@ mod tests {
             has_header: true,
             allow_extra_columns: false,
             allow_truncated_rows: false,
+            ignore_missing_columns: false,
             null_regex: None,
             null_values: vec![],
             encoding: None,
@@ -2298,6 +2319,41 @@ mod tests {
             stats.bad_row_samples[0].starts_with("line 3: "),
             "{stats:?}"
         );
+    }
+
+    #[test]
+    fn missing_columns_are_skipped_with_their_options() {
+        let data = b"id,x,y\n1,0.5,a\n2,1.5,b\n";
+        let (res, values) = convert_xz("skipcols", &stored_xz(data, 0x08), |c| {
+            c.ignore_missing_columns = true;
+            c.default_dtype = None;
+            c.columns = vec![
+                ("id".into(), "int64".into()),
+                ("gone".into(), "utf8".into()),
+                ("x".into(), "float64".into()),
+            ];
+            c.allow_extra_columns = true;
+            c.write.categorical_cols = vec!["gone".into()];
+            c.write.dictionary_auto = false;
+            c.write.dictionary_cols = Some(vec!["gone".into()]);
+            c.write.byte_stream_split_auto = false;
+            c.write.byte_stream_split_cols = Some(vec!["gone".into(), "x".into()]);
+        });
+        let stats = res.unwrap();
+        assert_eq!(stats.missing_columns, ["gone"]);
+        assert_eq!(stats.columns, 2);
+        assert!(stats.dictionary_columns.is_empty(), "{stats:?}");
+        assert_eq!(stats.byte_stream_split_columns, ["x"]);
+        assert_eq!(values, [["1", "2"], ["0.5", "1.5"]]);
+        // Without per-column options, only the column list changes.
+        let (res, values) = convert_xz("skipcols2", &stored_xz(data, 0x08), |c| {
+            c.ignore_missing_columns = true;
+            c.default_dtype = None;
+            c.columns = vec![("gone".into(), "utf8".into()), ("y".into(), "utf8".into())];
+            c.allow_extra_columns = true;
+        });
+        assert_eq!(res.unwrap().missing_columns, ["gone"]);
+        assert_eq!(values, [["a", "b"]]);
     }
 
     #[test]

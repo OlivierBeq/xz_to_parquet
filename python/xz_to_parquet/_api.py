@@ -118,6 +118,7 @@ def convert(
     has_header: bool = True,
     allow_extra_columns: bool = False,
     allow_truncated_rows: bool = False,
+    missing_columns: Literal["error", "ignore"] = "error",
     null_values: Sequence[str] | None = None,
     null_regex: str | None = None,
     encoding: str | None = None,
@@ -172,6 +173,8 @@ def convert(
         categorical_cols: columns that are always dictionary-encoded.
         allow_extra_columns: skip the columns of the file that are not in ``columns`` instead of
             raising ``SchemaError``.
+        missing_columns: ``"error"`` (default) raises ``SchemaError`` when a listed column is not
+            in the file; ``"ignore"`` skips it and lists it in the result.
 
     CSV format
         delimiter, quote, escape, comment: single characters. ``comment`` lines are skipped.
@@ -302,6 +305,7 @@ def convert(
         has_header=has_header,
         allow_extra_columns=allow_extra_columns,
         allow_truncated_rows=allow_truncated_rows,
+        missing_columns=missing_columns,
         null_regex=null_regex,
         null_values=list(null_values or ()),
         encoding=encoding,

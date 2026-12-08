@@ -128,6 +128,7 @@ impl CancelToken {
     has_header = true,
     allow_extra_columns = false,
     allow_truncated_rows = false,
+    missing_columns = "error",
     null_regex = None,
     null_values = Vec::new(),
     encoding = None,
@@ -179,6 +180,7 @@ fn convert(
     has_header: bool,
     allow_extra_columns: bool,
     allow_truncated_rows: bool,
+    missing_columns: &str,
     null_regex: Option<String>,
     null_values: Vec<String>,
     encoding: Option<String>,
@@ -219,6 +221,15 @@ fn convert(
             )))
         }
     };
+    let ignore_missing_columns = match missing_columns {
+        "error" => false,
+        "ignore" => true,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "missing_columns must be 'error' or 'ignore', got {other:?}"
+            )))
+        }
+    };
     if !(1..=22).contains(&zstd_level) {
         return Err(PyValueError::new_err("zstd_level must be between 1 and 22"));
     }
@@ -245,6 +256,7 @@ fn convert(
         has_header,
         allow_extra_columns,
         allow_truncated_rows,
+        ignore_missing_columns,
         null_regex,
         null_values,
         encoding,
@@ -367,6 +379,7 @@ fn convert(
     )?;
     d.set_item("dictionary_columns", stats.dictionary_columns)?;
     d.set_item("byte_stream_split_columns", stats.byte_stream_split_columns)?;
+    d.set_item("missing_columns", stats.missing_columns)?;
     d.set_item("decompress_sec", stats.decompress_sec)?;
     d.set_item("decompress_wait_sec", stats.decompress_wait_sec)?;
     d.set_item("split_sec", stats.split_sec)?;

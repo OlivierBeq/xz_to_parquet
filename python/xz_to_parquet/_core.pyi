@@ -43,6 +43,7 @@ def convert(
     has_header: bool = True,
     allow_extra_columns: bool = False,
     allow_truncated_rows: bool = False,
+    missing_columns: str = "error",
     null_regex: str | None = None,
     null_values: list[str] = ...,
     encoding: str | None = None,
