@@ -494,6 +494,29 @@ def test_byte_stream_split_auto_follows_the_data(tmp_path, xz_writer):
         x2p.convert(src, dst, {"walk": "float64", "noise": "float64"}, byte_stream_split="sometimes")
 
 
+def test_missing_columns(tmp_path, xz_writer):
+    src = xz_writer("m.csv.xz", "a,b\n1,x\n2,y\n")
+    dst = tmp_path / "m.parquet"
+    cols = {"a": "int16", "gone": "float32", "b": "category", "also_gone": "str"}
+    with pytest.raises(x2p.SchemaError, match="missing required column 'gone'"):
+        x2p.convert(src, dst, cols)
+    stats = x2p.convert(src, dst, cols, missing_columns="ignore", categorical_cols=["gone"])
+    assert stats["missing_columns"] == ["gone", "also_gone"]
+    table = pq.read_table(dst)
+    assert table.column_names == ["a", "b"]
+    assert table.schema.field("a").type == pa.int16()
+    assert table["b"].to_pylist() == ["x", "y"]
+    # With default_dtype, the output follows the header; skipped names do not matter.
+    stats = x2p.convert(src, dst, {"gone": "int8"}, default_dtype="str", missing_columns="ignore")
+    assert stats["missing_columns"] == ["gone"] and pq.read_table(dst).column_names == ["a", "b"]
+    # Without misses the list is empty; sorting by a missing column is still an error.
+    assert x2p.convert(src, dst, {"a": "int8", "b": "str"}, missing_columns="ignore")["missing_columns"] == []
+    with pytest.raises(x2p.SchemaError, match="sort_by column 'gone'"):
+        x2p.convert(src, dst, cols, missing_columns="ignore", sort_by=["gone"])
+    with pytest.raises(ValueError, match="missing_columns"):
+        x2p.convert(src, dst, cols, missing_columns="skip")
+
+
 def test_large_column_compressed_in_pieces(tmp_path):
     # One text column of ~30 MB in memory: compressed in pieces by several workers, joined into
     # one column chunk per row group.

@@ -16,6 +16,7 @@ def test_core_defaults(tmp_path, xz_writer):
     dst = tmp_path / "d.parquet"
     stats = _core.convert(str(src), str(dst), [("a", "int64"), ("b", "utf8")])
     assert stats["rows_written"] == 2 and stats["threads"] == 4
+    assert stats["missing_columns"] == []
     assert pl.read_parquet(dst).to_dict(as_series=False) == {"a": [1, 2], "b": ["x", "x"]}
 
 
@@ -23,6 +24,7 @@ def test_core_defaults(tmp_path, xz_writer):
     ("kwargs", "match"),
     [
         ({"on_bad_rows": "ignore"}, "on_bad_rows must be 'error' or 'skip', got \"ignore\""),
+        ({"missing_columns": "skip"}, "missing_columns must be 'error' or 'ignore'"),
         ({"zstd_level": 0}, "zstd_level must be between 1 and 22"),
         ({"delimiter": ";;"}, "delimiter must be a single ASCII character, got \";;\""),
         ({"quote": "é"}, "quote must be a single ASCII character"),
