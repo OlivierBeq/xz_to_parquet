@@ -103,6 +103,21 @@ pub struct ReadPlan {
     pub reorder: Option<Vec<usize>>,
     /// Final schema written to Parquet.
     pub target_schema: SchemaRef,
+    /// Listed columns absent from the header, skipped with `missing_columns="ignore"`.
+    pub missing_columns: Vec<String>,
+}
+
+/// Splits `columns` into those present in `header` and the names of those that are not.
+pub fn split_missing(
+    header: &[String],
+    columns: &[(String, String)],
+) -> (Vec<(String, String)>, Vec<String>) {
+    let present: HashSet<&str> = header.iter().map(String::as_str).collect();
+    let (kept, missing): (Vec<_>, Vec<_>) = columns
+        .iter()
+        .cloned()
+        .partition(|(n, _)| present.contains(n.as_str()));
+    (kept, missing.into_iter().map(|(n, _)| n).collect())
 }
 
 /// Type `arrow_csv` parses a column into; columns whose target type it cannot produce
@@ -153,6 +168,7 @@ impl ReadPlan {
             projection: None,
             reorder: None,
             target_schema: schema,
+            missing_columns: Vec::new(),
         })
     }
 
@@ -228,6 +244,7 @@ impl ReadPlan {
                 projection: None,
                 reorder: None,
                 target_schema,
+                missing_columns: Vec::new(),
             });
         }
 
@@ -286,6 +303,7 @@ impl ReadPlan {
             projection: if full { None } else { Some(projection) },
             reorder: if ordered { None } else { Some(pos_in_batch) },
             target_schema,
+            missing_columns: Vec::new(),
         })
     }
 
@@ -590,6 +608,21 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.msg.contains("missing required column 'm'"));
+    }
+
+    #[test]
+    fn split_missing_keeps_order() {
+        let (kept, missing) = split_missing(
+            &names(&["a", "b", "c"]),
+            &cols(&[
+                ("c", "int64"),
+                ("x", "utf8"),
+                ("a", "float32"),
+                ("y", "utf8"),
+            ]),
+        );
+        assert_eq!(kept, cols(&[("c", "int64"), ("a", "float32")]));
+        assert_eq!(missing, vec!["x".to_string(), "y".to_string()]);
     }
 
     #[test]
