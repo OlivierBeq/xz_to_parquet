@@ -99,6 +99,24 @@ fn is_delta_int(dt: &DataType) -> bool {
     )
 }
 
+/// `o` without the per-column encoding options naming one of `skipped` (columns that were
+/// listed but are not in the file). `sort_by` is kept: sorting needs the column.
+pub fn without_columns(o: &WriteOptions, skipped: &[String]) -> WriteOptions {
+    let mut o = o.clone();
+    if skipped.is_empty() {
+        return o;
+    }
+    let keep = |cols: &mut Vec<String>| cols.retain(|c| !skipped.contains(c));
+    keep(&mut o.categorical_cols);
+    if let Some(d) = o.dictionary_cols.as_mut() {
+        keep(d);
+    }
+    if let Some(b) = o.byte_stream_split_cols.as_mut() {
+        keep(b);
+    }
+    o
+}
+
 /// Builds tuned writer properties for `schema`.
 pub fn build_properties(schema: &SchemaRef, o: &WriteOptions) -> Result<WriterProperties> {
     let zstd = ZstdLevel::try_new(o.zstd_level)
@@ -751,6 +769,22 @@ mod tests {
         }
         let e = parse_version("v3").unwrap_err();
         assert_eq!(e.kind, ErrorKind::Config);
+    }
+
+    #[test]
+    fn without_columns_drops_skipped_names() {
+        let mut o = opts();
+        o.categorical_cols = names(&["a", "gone"]);
+        o.dictionary_cols = Some(names(&["gone", "b"]));
+        o.byte_stream_split_cols = Some(names(&["c", "gone"]));
+        o.sort_by = names(&["gone"]);
+        let kept = without_columns(&o, &names(&["gone"]));
+        assert_eq!(kept.categorical_cols, names(&["a"]));
+        assert_eq!(kept.dictionary_cols, Some(names(&["b"])));
+        assert_eq!(kept.byte_stream_split_cols, Some(names(&["c"])));
+        assert_eq!(kept.sort_by, names(&["gone"]));
+        let same = without_columns(&o, &[]);
+        assert_eq!(same.categorical_cols, o.categorical_cols);
     }
 
     #[test]
