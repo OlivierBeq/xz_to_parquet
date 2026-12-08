@@ -69,7 +69,8 @@ Which columns are written:
 - **With `default_dtype`**: every column of the file, in file order.
 - **Without `default_dtype`**: only the listed columns, in the order given. Other columns of the file raise a
   `SchemaError`, unless `allow_extra_columns=True`, which skips them.
-- **Listed columns that are not in the file** raise a `SchemaError`.
+- **Listed columns that are not in the file** raise a `SchemaError`. With `missing_columns="ignore"`, they are
+  skipped and listed in the result, so one mapping can serve several files.
 - **Files without a header**: pass `has_header=False`; `columns` then gives the columns in file order.
 
 To see the columns of a file without decompressing it:
