@@ -75,6 +75,8 @@ pub struct ConvertConfig {
     /// Skip entries of `columns` (and column options naming them) that are not in the header
     /// instead of failing.
     pub ignore_missing_columns: bool,
+    /// Integer columns accept values with only zero decimals (`159.0`) and truncate them.
+    pub truncate_zero_decimals: bool,
     pub null_regex: Option<String>,
     pub null_values: Vec<String>,
     pub encoding: Option<String>,
@@ -527,6 +529,7 @@ pub fn convert(
             truncated_rows: cfg.allow_truncated_rows,
             encoding,
             skip_bad_rows: cfg.skip_bad_rows,
+            truncate_zero_decimals: cfg.truncate_zero_decimals,
         });
         let mut workers = Vec::with_capacity(cfg.threads);
         for i in 0..cfg.threads {
@@ -1579,6 +1582,7 @@ mod tests {
             allow_extra_columns: false,
             allow_truncated_rows: false,
             ignore_missing_columns: false,
+            truncate_zero_decimals: false,
             null_regex: None,
             null_values: vec![],
             encoding: None,
