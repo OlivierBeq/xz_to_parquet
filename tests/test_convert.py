@@ -323,6 +323,47 @@ def test_truncated_rows(tmp_path, xz_writer):
     assert pl.read_parquet(dst)["c"].to_list() == [3, None]
 
 
+def test_truncate_zero_decimals(tmp_path, xz_writer):
+    rows = [f"{i}{'.0' if i % 7 == 3 else ''},x" for i in range(5000)] + ["-12.000,y", ",z", "NA,w"]
+    src = xz_writer("zd.csv.xz", "n,s\n" + "\n".join(rows) + "\n")
+    dst = tmp_path / "zd.parquet"
+    cols = {"n": "int32", "s": "str"}
+    # Several chunks fail in parallel; any of them may be the one reported.
+    with pytest.raises(x2p.CsvParseError, match=r"line \d+.*'\d+\.0'"):
+        x2p.convert(src, dst, cols, null_values=["NA"], **SMALL)
+    stats = x2p.convert(src, dst, cols, null_values=["NA"], truncate_zero_decimals=True, **SMALL)
+    assert stats["bad_rows"] == 0
+    table = pq.read_table(dst)
+    assert table.schema.field("n").type == pa.int32()
+    assert table["n"].to_pylist() == [*range(5000), -12, None, None]
+
+
+def test_truncate_zero_decimals_rejects_other_decimals(tmp_path, xz_writer):
+    src = xz_writer("zd2.csv.xz", "n\n1\n2.0\n3.5\n4\n")
+    dst = tmp_path / "zd2.parquet"
+    with pytest.raises(x2p.CsvParseError, match=r"line 4.*non-zero decimals"):
+        x2p.convert(src, dst, {"n": "int64"}, truncate_zero_decimals=True)
+    stats = x2p.convert(src, dst, {"n": "int64"}, truncate_zero_decimals=True, on_bad_rows="skip")
+    assert stats["bad_row_lines"] == [4]
+    assert pl.read_parquet(dst)["n"].to_list() == [1, 2, 4]
+
+
+def test_truncate_zero_decimals_leaves_floats_alone(tmp_path, xz_writer):
+    src = xz_writer("zd3.csv.xz", "n,f,g\n1.0,2.5,159.0\n2,0.75,-3.00\n")
+    dst = tmp_path / "zd3.parquet"
+    cols = {"n": "int64", "f": "float64", "g": "float32"}
+    x2p.convert(src, dst, cols, truncate_zero_decimals=True)
+    table = pq.read_table(dst)
+    assert table.schema.field("f").type == pa.float64() and table.schema.field("g").type == pa.float32()
+    assert table["n"].to_pylist() == [1, 2]
+    assert table["f"].to_pylist() == [2.5, 0.75]
+    assert table["g"].to_pylist() == [159.0, -3.0]
+    # Decimals in the int column are still rejected while the float columns keep theirs.
+    bad = xz_writer("zd4.csv.xz", "n,f,g\n2.5,2.5,1.0\n")
+    with pytest.raises(x2p.CsvParseError, match="non-zero decimals"):
+        x2p.convert(bad, dst, cols, truncate_zero_decimals=True)
+
+
 def test_null_regex(tmp_path, xz_writer):
     src = xz_writer("n.csv.xz", "a\n1.5\n-\nnan\n\n")
     dst = tmp_path / "n.parquet"
