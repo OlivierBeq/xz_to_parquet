@@ -119,6 +119,7 @@ def convert(
     allow_extra_columns: bool = False,
     allow_truncated_rows: bool = False,
     missing_columns: Literal["error", "ignore"] = "error",
+    truncate_zero_decimals: bool = False,
     null_values: Sequence[str] | None = None,
     null_regex: str | None = None,
     encoding: str | None = None,
@@ -184,6 +185,8 @@ def convert(
             null. ``null_regex`` takes a regular expression instead.
         encoding: text encoding, such as ``"latin-1"`` or ``"cp1252"`` (default UTF-8).
         allow_truncated_rows: accept rows with missing fields at the end (they are null).
+        truncate_zero_decimals: accept ``159.0`` in integer columns. Other decimals, such as
+            ``159.5``, are still an error.
         on_bad_rows: ``"error"`` (default) raises ``CsvParseError`` with the line number;
             ``"skip"`` skips malformed rows, up to ``max_bad_rows``.
 
@@ -306,6 +309,7 @@ def convert(
         allow_extra_columns=allow_extra_columns,
         allow_truncated_rows=allow_truncated_rows,
         missing_columns=missing_columns,
+        truncate_zero_decimals=truncate_zero_decimals,
         null_regex=null_regex,
         null_values=list(null_values or ()),
         encoding=encoding,
