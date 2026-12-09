@@ -125,6 +125,7 @@ and the bytes read so far, about once a second (`progress_interval`).
 | Null values such as `NA` or `NULL` | `null_values=["NA", "NULL"]` or `null_regex=...` (empty fields are always null) |
 | Latin-1 or Windows-1252 text | `encoding="latin-1"` or `encoding="cp1252"` |
 | Rows with missing fields at the end | `allow_truncated_rows=True` (the missing fields are null) |
+| Integers written as `159.0` | `truncate_zero_decimals=True` (`159.5` is still an error) |
 | A few malformed rows | `on_bad_rows="skip"` (up to `max_bad_rows`; listed in the result) |
 | Malformed rows (default) | A `CsvParseError` giving the line number and the row |
 | A quote that is never closed | A `CsvParseError` giving the line where it opened |
