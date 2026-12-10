@@ -140,7 +140,7 @@ The defaults give the smallest files. The settings that matter most:
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `zstd_level` | `19` | Compression level, 1 to 22. Lower is faster and larger. Level 22 is no smaller than 19, only slower. |
+| `zstd_level` | `19` | Compression level, 1 to 22. Lower is faster and larger (see [Performance](#-performance)). Level 22 is no smaller than 19, only slower. |
 | `row_group_mb` | `512` | Size of the row groups, before compression. Larger row groups compress better. |
 | `dictionary_encoding` | `"auto"` | Dictionary encoding for the columns whose values repeat, chosen from a sample. `True` tries every column, `False` only categorical ones, or pass a list of columns. |
 | `byte_stream_split` | `"auto"` | An encoding that helps some float columns, chosen from a sample. `True` or `False` forces it on or off. |
@@ -171,6 +171,23 @@ compresses columns the rest of the time.
 Memory use is about 1.5 × `row_group_mb` for each row group being compressed, plus two more row groups being
 prepared, plus `parse_memory_mb`. At ZSTD level 19 and above, each column being compressed also needs 50 to 90 MB.
 </details>
+
+## 📊 Performance
+
+Intel Core i9-13950HX (32 threads), 11 GB of RAM, default settings (ZSTD level 19):
+
+| Table (rows × columns) | `.xz` | CSV | Parquet | Time |
+| --- | ---: | ---: | ---: | ---: |
+| 647,776 × 32, text | 57 MB | 513 MB | 75 MB | 13 s |
+| 1,360,526 × 2,049, integers | 100 MB | 5.6 GB | 128 MB | 12 s |
+| 7,296 × 25,378, floats | 435 MB | 1.5 GB | 1,026 MB | 16 s |
+| 59,103,083 × 32, text | 750 MB | 39 GB | 428 MB | 83 s |
+| 1,360,526 × 778, floats | 1,549 MB | 5.5 GB | 1,924 MB | 71 s |
+| 1,360,526 × 1,614, floats | 3,167 MB | 12.6 GB | 3,003 MB | 122 s |
+
+Most tables convert in about the time it takes to decompress them: the other stages keep up. Text-heavy tables
+are limited by the compression: for the 39 GB table, ZSTD level 3 takes 35 s for a 574 MB file, level 19 83 s for
+428 MB.
 
 ## 🤝 Contributing
 
