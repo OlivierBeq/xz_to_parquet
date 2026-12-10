@@ -14,6 +14,18 @@ Convert large **`.xz`**-compressed CSV and TSV files to **ZSTD-compressed Parque
 Decompression, parsing and compression run in parallel in a Rust extension: no temporary files, no pandas, and no
 memory spent on the whole table. It is built for very wide tables, up to tens of thousands of columns.
 
+## ✨ Features
+
+- 🚀 **Fast**: every stage runs at the same time on its own threads, and every column is compressed in parallel.
+  A 39 GB table (750 MB as `.xz`) converts in under a minute and a half.
+- 🗜️ **Small files**: ZSTD level 19 by default, with the best Parquet encoding chosen for each column.
+- 📐 **Built for wide tables**: give the type of a few columns and a default for all the others.
+- 🧹 **Robust with messy CSV**: quoted fields spanning lines, comment lines, custom null values, Latin-1 text,
+  and malformed rows reported with their exact line number, or skipped.
+- 🛡️ **Safe**: the output appears only once it is complete. Ctrl+C or an error leaves no partial file behind.
+- 📚 **Many files at once**: `convert_many` converts a whole folder, sharing the cores between files.
+- 📦 **Easy to install**: precompiled wheels for Linux, macOS and Windows, no dependency.
+
 ## 📦 Installation
 
 ```bash
