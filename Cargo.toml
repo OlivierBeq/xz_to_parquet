@@ -45,6 +45,11 @@ rayon = "1.10"
 zstd = "0.14"
 regex = "1.11"
 
+# musl refuses initial-exec thread-locals in a library loaded with dlopen (as Python loads the
+# extension): "initial-exec TLS resolves to dynamic definition". Use mimalloc's local-dynamic model there.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1", optional = true, default-features = false, features = ["local_dynamic_tls"] }
+
 [dev-dependencies]
 rand = "0.9"
 # Encoder, to build multi-block test inputs.
