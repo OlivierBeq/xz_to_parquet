@@ -55,6 +55,8 @@ stats = x2p.convert(
 print(stats["rows_written"], stats["elapsed_sec"])
 ```
 
+`convert` returns a dictionary describing the conversion (see [What `convert` returns](#-what-convert-returns)).
+
 ### Column types
 
 `columns` maps column names to types: `{"name": dtype}` or `[("name", dtype), ...]`. A type can be:
@@ -188,6 +190,26 @@ Intel Core i9-13950HX (32 threads), 11 GB of RAM, default settings (ZSTD level 1
 Most tables convert in about the time it takes to decompress them: the other stages keep up. Text-heavy tables
 are limited by the compression: for the 39 GB table, ZSTD level 3 takes 35 s for a 574 MB file, level 19 83 s for
 428 MB.
+
+## 📋 What `convert` returns
+
+| Key | Meaning |
+| --- | --- |
+| `rows_written`, `columns`, `row_groups` | Size of the Parquet file |
+| `parquet_bytes_out`, `compressed_bytes_read`, `decompressed_bytes` | Bytes written and read |
+| `bad_rows`, `bad_row_lines`, `bad_row_samples` | Rows skipped with `on_bad_rows="skip"`: count, first 100 line numbers, first 10 rows |
+| `missing_columns` | Listed columns not in the file, with `missing_columns="ignore"` |
+| `dictionary_columns`, `byte_stream_split_columns` | Columns given these encodings |
+| `elapsed_sec` | Total time |
+| `decompress_sec`, `decompress_wait_sec` | Time spent decompressing, and waiting for the other stages |
+| `split_sec`, `parse_sec`, `encode_sec`, `encode_cpu_sec` | Time spent in the other stages |
+| `threads`, `parse_threads`, `split_column_chunks` | Threads used, and columns compressed in pieces |
+
+A large `decompress_wait_sec` means that parsing or compression is the slowest stage; otherwise, decompression is.
+
+Errors: `SchemaError`, `CsvParseError`, `DecompressionError` and `ConversionCancelledError` all derive from
+`XzParquetError`. Invalid arguments raise `ValueError` or `TypeError`, and path problems `FileNotFoundError` or
+`FileExistsError`.
 
 ## 🤝 Contributing
 
