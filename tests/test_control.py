@@ -20,9 +20,11 @@ SLOW = {"zstd_level": 19, "threads": 1, "parse_threads": 1, "csv_chunk_mb": 0.05
 
 @pytest.fixture(scope="module")
 def slow_file(tmp_path_factory) -> Path:
-    """A file large enough that its conversion takes well over a second."""
+    """A file whose conversion with ``SLOW`` takes seconds: the tests interrupt it after 0.3-0.5 s and
+    expect it to be still running (160,000 rows; the generated rows are repeated to keep this fixture fast)."""
+    header, rows = make_wide_csv(20_000, 60, seed=3).split("\n", 1)
     path = tmp_path_factory.mktemp("slow") / "slow.csv.xz"
-    return write_xz(path, make_wide_csv(20_000, 60, seed=3), preset=0)
+    return write_xz(path, header + "\n" + rows * 8, preset=0)
 
 
 def test_progress_callback(tmp_path, xz_writer):
